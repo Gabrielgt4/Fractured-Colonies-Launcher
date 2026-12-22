@@ -1,0 +1,39 @@
+# Turns a pushed "upload" branch into a release, then deletes the branch.
+# The branch holds Launcher.exe, latest.json and the game zip named in latest.json.
+name: Publish release
+
+on:
+  push:
+    branches: [upload]
+
+permissions:
+  contents: write
+
+concurrency: publish-release
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check files and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version latest.json)
+          file=$(jq -r .file latest.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$file" =~ ^[A-Za-z0-9._-]+\.zip$ ]]
+          test -s Launcher.exe
+          test "$(stat -c %s "$file")" = "$(jq -r .size latest.json)"
+          echo "$(jq -r .sha256 latest.json)  $file" | sha256sum -c -
+          jq -r .notes latest.json > "$RUNNER_TEMP/notes.txt"
+          gh release create "v$version" Launcher.exe latest.json "$file" \
+            --target main --latest \
+            --title "Fractured Colonies $version" --notes-file "$RUNNER_TEMP/notes.txt"
+      - name: Delete the upload branch
+        run: gh api -X DELETE "repos/$GH_REPO/git/refs/heads/upload"
